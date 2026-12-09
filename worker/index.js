@@ -102,7 +102,10 @@ export default {
         }
         const formData = await request.formData();
         const file = formData.get("file");
-        const folder = String(formData.get("folder") || "px").replace(/[^a-zA-Z0-9_-]/g, "");
+        const folder =
+          String(formData.get("folder") || "px")
+            .replace(/[^a-zA-Z0-9/_-]/g, "")
+            .replace(/^\/+|\/+$/g, "") || "px";
 
         if (!file || typeof file.arrayBuffer !== "function") {
           return jsonRes({ error: "ไม่พบไฟล์ที่อัปโหลด" }, 400, request, env);

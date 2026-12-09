@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { uploadImageToR2 } from "../../utils/r2Upload";
 
 const Icon = {
   Calendar: ({ className = "w-5 h-5" }) => (
@@ -121,7 +122,9 @@ export default function UserPaymentAdmin({ syncTrigger = 0, isDark = false }) {
   const [detailModal, setDetailModal] = useState(null);
   const [viewSlipModal, setViewSlipModal] = useState(null);
   const [payModal, setPayModal] = useState(null);
-  const [slipPreview, setSlipPreview] = useState("");
+  const [slipUrl, setSlipUrl] = useState("");
+  const [slipUploadStatus, setSlipUploadStatus] = useState("");
+  const [isUploadingSlip, setIsUploadingSlip] = useState(false);
   const [userNote, setUserNote] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -209,22 +212,41 @@ export default function UserPaymentAdmin({ syncTrigger = 0, isDark = false }) {
 
   const openPayModal = (row) => {
     setPayModal(row);
-    setSlipPreview(row.payment.slipUrl || "");
+    setSlipUrl(row.payment.slipUrl || "");
+    setSlipUploadStatus("");
     setUserNote(row.payment.userNote || "");
   };
 
-  const handleSlipFileChange = (file) => {
+  const handleSlipFileChange = async (file) => {
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (ev) => {
-      setSlipPreview(String(ev.target?.result || ""));
-    };
-    reader.readAsDataURL(file);
+    setIsUploadingSlip(true);
+    setSlipUploadStatus("กำลังบีบขนาดและอัปโหลดสลิปขึ้น R2...");
+    try {
+      const { url, compressedSize } = await uploadImageToR2(file, "px/slips", {
+        maxWidth: 1280,
+        maxHeight: 1280,
+        quality: 0.82,
+      });
+      setSlipUrl(url);
+      setSlipUploadStatus(
+        `อัปโหลดสลิปขึ้น R2 แล้ว (${(compressedSize / 1024).toFixed(0)} KB)`
+      );
+    } catch (err) {
+      console.error(err);
+      setSlipUploadStatus("");
+      alert(err.message || "อัปโหลดสลิปขึ้น R2 ไม่สำเร็จ");
+    } finally {
+      setIsUploadingSlip(false);
+    }
   };
 
   const handleSubmitSlip = async (e) => {
     e.preventDefault();
     if (!payModal || !selectedWeekId) return;
+    if (isUploadingSlip) {
+      alert("กรุณารอให้อัปโหลดสลิปขึ้น R2 เสร็จก่อนครับ");
+      return;
+    }
 
     setIsSubmitting(true);
     try {
@@ -235,7 +257,7 @@ export default function UserPaymentAdmin({ syncTrigger = 0, isDark = false }) {
           week_id: selectedWeekId,
           buyer_id: payModal.id,
           status: "pending",
-          slip_url: slipPreview || DEFAULT_SLIP_SVG,
+          slip_url: slipUrl || DEFAULT_SLIP_SVG,
           user_note: userNote.trim(),
           admin_note: "",
         }),
@@ -244,7 +266,8 @@ export default function UserPaymentAdmin({ syncTrigger = 0, isDark = false }) {
       if (res.ok) {
         await fetchData();
         setPayModal(null);
-        setSlipPreview("");
+        setSlipUrl("");
+        setSlipUploadStatus("");
         setUserNote("");
       } else {
         alert("ส่งหลักฐานสลิปไม่สำเร็จ");
@@ -759,7 +782,7 @@ export default function UserPaymentAdmin({ syncTrigger = 0, isDark = false }) {
         </div>
       )}
 
-      {/* Modal กดจ่ายเงิน / แนบสลิป */}
+      {/* Modal กดจ่ายเงิน / แนบสลิป (อัปโหลดขึ้น R2) */}
       {payModal && (
         <div
           onClick={() => setPayModal(null)}
@@ -826,7 +849,7 @@ export default function UserPaymentAdmin({ syncTrigger = 0, isDark = false }) {
 
               <div>
                 <label className="block text-xs font-bold mb-1.5">
-                  แนบรูปภาพสลิปการโอนเงิน
+                  แนบรูปภาพสลิปการโอนเงิน (อัปโหลดขึ้น R2)
                 </label>
                 <label
                   className={`border-2 border-dashed rounded-2xl p-4 flex flex-col items-center justify-center gap-2 cursor-pointer transition ${
@@ -835,9 +858,9 @@ export default function UserPaymentAdmin({ syncTrigger = 0, isDark = false }) {
                       : "border-slate-300 hover:border-blue-500 bg-slate-50/60"
                   }`}
                 >
-                  {slipPreview ? (
+                  {slipUrl ? (
                     <img
-                      src={slipPreview}
+                      src={slipUrl}
                       alt="Preview"
                       className="max-h-48 rounded-xl object-contain"
                     />
@@ -845,17 +868,29 @@ export default function UserPaymentAdmin({ syncTrigger = 0, isDark = false }) {
                     <>
                       <Icon.Upload className="w-6 h-6 text-blue-500" />
                       <span className="text-xs font-semibold text-center">
-                        คลิกเพื่อเลือกรูปสลิป
+                        {isUploadingSlip
+                          ? "กำลังบีบขนาดและอัปโหลดขึ้น R2..."
+                          : "คลิกเพื่อเลือกรูปสลิป"}
                       </span>
                     </>
                   )}
                   <input
                     type="file"
                     accept="image/*"
+                    disabled={isUploadingSlip}
                     className="hidden"
-                    onChange={(e) => handleSlipFileChange(e.target.files?.[0])}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) handleSlipFileChange(f);
+                      e.target.value = "";
+                    }}
                   />
                 </label>
+                {slipUploadStatus && (
+                  <p className="text-xs text-emerald-500 font-semibold mt-1.5">
+                    {slipUploadStatus}
+                  </p>
+                )}
               </div>
 
               <div>
@@ -888,7 +923,7 @@ export default function UserPaymentAdmin({ syncTrigger = 0, isDark = false }) {
               </button>
               <button
                 type="submit"
-                disabled={isSubmitting}
+                disabled={isSubmitting || isUploadingSlip}
                 className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
               >
                 {isSubmitting ? "กำลังส่ง..." : "ยืนยันส่งสลิป"}

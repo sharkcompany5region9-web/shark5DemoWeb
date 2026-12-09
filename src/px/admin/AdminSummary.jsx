@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { exportPxWeeklyExcel } from "../../utils/exportPxExcel";
+import { uploadImageToR2 } from "../../utils/r2Upload";
 
 const Icon = {
   Calendar: ({ className = "w-5 h-5" }) => (
@@ -166,6 +167,8 @@ export default function AdminSummary({ syncTrigger = 0, isDark = false }) {
   const [editBuyerModal, setEditBuyerModal] = useState(null);
 
   const [qrModalOpen, setQrModalOpen] = useState(false);
+  const [isUploadingQr, setIsUploadingQr] = useState(false);
+  const [qrUploadStatus, setQrUploadStatus] = useState("");
   const [newQr, setNewQr] = useState({
     title: "",
     accountName: "",
@@ -305,8 +308,35 @@ export default function AdminSummary({ syncTrigger = 0, isDark = false }) {
     }
   };
 
+  const handleUploadQrImage = async (file) => {
+    if (!file) return;
+    setIsUploadingQr(true);
+    setQrUploadStatus("กำลังบีบขนาดและอัปโหลดขึ้น R2...");
+    try {
+      const { url, compressedSize } = await uploadImageToR2(file, "px/qr", {
+        maxWidth: 1000,
+        maxHeight: 1000,
+        quality: 0.85,
+      });
+      setNewQr((prev) => ({ ...prev, qrImageUrl: url }));
+      setQrUploadStatus(
+        `อัปโหลดขึ้น R2 แล้ว (${(compressedSize / 1024).toFixed(0)} KB)`
+      );
+    } catch (err) {
+      console.error(err);
+      setQrUploadStatus("");
+      alert(err.message || "อัปโหลดรูป QR Code ไม่สำเร็จ");
+    } finally {
+      setIsUploadingQr(false);
+    }
+  };
+
   const handleAddQr = async (e) => {
     e.preventDefault();
+    if (isUploadingQr) {
+      alert("กรุณารอให้อัปโหลดรูป QR Code ขึ้น R2 เสร็จก่อนครับ");
+      return;
+    }
     try {
       const res = await fetch("/api/px/qr", {
         method: "POST",
@@ -321,6 +351,7 @@ export default function AdminSummary({ syncTrigger = 0, isDark = false }) {
       if (res.ok) {
         await fetchAllData();
         setNewQr({ title: "", accountName: "", accountNo: "", qrImageUrl: "" });
+        setQrUploadStatus("");
         setQrModalOpen(false);
       }
     } catch (err) {
@@ -761,7 +792,10 @@ export default function AdminSummary({ syncTrigger = 0, isDark = false }) {
 
           <button
             type="button"
-            onClick={() => setQrModalOpen(true)}
+            onClick={() => {
+              setQrUploadStatus("");
+              setQrModalOpen(true);
+            }}
             className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-bold shadow-sm transition shrink-0 cursor-pointer"
           >
             <Icon.PlusCircle className="w-4 h-4" />
@@ -1607,7 +1641,7 @@ export default function AdminSummary({ syncTrigger = 0, isDark = false }) {
         </div>
       </div>
 
-      {/* Modals */}
+      {/* Modal เพิ่ม QR Code (อัปโหลดขึ้น R2) */}
       {qrModalOpen && (
         <div
           onClick={() => setQrModalOpen(false)}
@@ -1680,17 +1714,48 @@ export default function AdminSummary({ syncTrigger = 0, isDark = false }) {
               </div>
               <div>
                 <label className="block text-xs font-bold mb-1">
-                  ลิงก์รูปภาพ QR Code (ถ้ามี)
+                  รูปภาพ QR Code (อัปโหลดขึ้น R2 หรือวางลิงก์)
                 </label>
-                <input
-                  type="text"
-                  value={newQr.qrImageUrl}
-                  onChange={(e) =>
-                    setNewQr({ ...newQr, qrImageUrl: e.target.value })
-                  }
-                  placeholder="https://..."
-                  className={`w-full px-3.5 py-2.5 rounded-xl border text-sm ${inputCls}`}
-                />
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    value={newQr.qrImageUrl}
+                    onChange={(e) =>
+                      setNewQr({ ...newQr, qrImageUrl: e.target.value })
+                    }
+                    placeholder="https://... หรือกดเลือกรูป"
+                    className={`flex-1 px-3.5 py-2.5 rounded-xl border text-sm ${inputCls}`}
+                  />
+                  <label className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold cursor-pointer shrink-0">
+                    <Icon.Upload className="w-4 h-4" />
+                    <span>{isUploadingQr ? "กำลังอัปโหลด..." : "เลือกรูป"}</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      disabled={isUploadingQr}
+                      className="hidden"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) handleUploadQrImage(f);
+                        e.target.value = "";
+                      }}
+                    />
+                  </label>
+                </div>
+                {qrUploadStatus && (
+                  <p className="text-xs text-emerald-500 font-semibold mt-1">
+                    {qrUploadStatus}
+                  </p>
+                )}
+                {newQr.qrImageUrl && (
+                  <div className="mt-2.5 flex items-center gap-3">
+                    <img
+                      src={newQr.qrImageUrl}
+                      alt="ตัวอย่าง QR Code"
+                      className="h-24 w-24 object-contain rounded-xl border border-slate-500/30 bg-white p-1"
+                    />
+                  </div>
+                )}
               </div>
             </div>
             <div
@@ -1709,7 +1774,8 @@ export default function AdminSummary({ syncTrigger = 0, isDark = false }) {
               </button>
               <button
                 type="submit"
-                className="px-5 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold cursor-pointer"
+                disabled={isUploadingQr}
+                className="px-5 py-2 rounded-xl bg-blue-600 disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
               >
                 บันทึก QR Code
               </button>
